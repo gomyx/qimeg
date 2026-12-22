@@ -1,107 +1,70 @@
 # qimeg
 
-I wrote qimeg after the third time alpn count in TLS certificates broke a release; it is one Python file.
+TOML diff tool: qimeg compares two configuration files by meaning, ignoring order and formatting.
 
-qimeg - alpn count for TLS certificates, in Python
+## Text diffs mislead
 
+Reordering tables, switching between inline and expanded syntax or rewrapping an array produces a large textual diff with no change in behaviour. The one value that did change hides inside it. Comparing parsed data removes the noise.
 
-## Documentation
-
-- [Usage guide](./USAGE.md): commands, flags and exit codes
-- [Design notes](./DESIGN.md): scope and the decisions behind the output format
-- [FAQ](./FAQ.md): common questions about alpn count
-- [Changelog](./CHANGELOG.md): what changed in each release
-- [Examples](./EXAMPLES.md): sample inputs and the reports they produce
-- [Releases](https://github.com/gomyx/qimeg/releases) and [wiki](https://github.com/gomyx/qimeg/wiki)
-
-## Running it
+## Usage
 
 ```sh
-python -m qimeg sample.tls
+qimeg old.toml new.toml
+qimeg --ignore 'tool.cache.*' a.toml b.toml
+qimeg --format json base.toml override.toml
 ```
 
-From code:
+Each difference is one line with a marker, the dotted key path and the old and new values.
 
-```python
-from main import run
+## Change kinds
 
-code = run(["--fail-fast", "sample.tls"])
-raise SystemExit(code)
-```
+- `+` for a key present only in the second file.
+- `-` for a key present only in the first.
+- `~` for a changed value.
+- `!` for a changed type, such as a string becoming an integer.
 
-Exit codes: 0 clean, 1 findings, 2 unreadable input.
+The last category deserves its own marker because `"8080"` and `8080` look alike to a person and not to a program.
 
-## Motivation
+## Arrays
 
-Background. PEM bundles can hold certificates in any order, but servers expect leaf first. On top of that, intermediate certificates must be sent by the server; clients rarely fetch them.
+Order usually matters in arrays, so they are compared by position. For lists of tables that have a natural identifier, `--key name` matches elements by that field, so that inserting an entry at the top does not report every later one as changed. `--unordered` treats named arrays as sets.
 
-## Getting it
+## Dates and floats
 
-```sh
-pip install git+https://github.com/gomyx/qimeg
-```
+Offset datetimes are compared as instants, so the same moment written in two zones is equal. Floats are compared exactly, with a special case for not-a-number which equals itself here to avoid permanent phantom differences. Integers written in hexadecimal equal their decimal form.
 
-Single file, standard library only. Works on Python 3.10 or newer.
+## Comments
 
-## What it catches
+Comments are not part of the data and are ignored by default. `--comments` adds a section listing comment changes, which is useful when a file documents its own settings and someone removed the explanation.
 
-- Clock skew on a client makes a fresh certificate look not-yet-valid.
-- Public certificate lifetimes are capped and keep getting shorter.
-- Wildcards cover exactly one label, not sub-subdomains.
-- The subject CN is ignored by modern clients when a SAN extension is present.
+## Git integration
 
-## Flags
+Registering qimeg as an external diff driver for `*.toml` makes `git log -p` show semantic changes. `qimeg --install-driver` prints the two configuration snippets for you to add and changes nothing itself.
 
-| Option | Effect |
-|---|---|
-| `-` | read from stdin |
-| `--format ndjson` | one JSON object per finding |
-| `--silent` | suppress output; rely on the exit code |
-| `--fail-fast` | stop at the first finding |
-| `--limit N` | inspect at most N certificates |
+## Exit status
 
-## Known gaps
+0 means equivalent, 1 means different and 2 means a file failed to parse, matching the convention of the classic diff utility. This makes it simple to assert that a formatting commit changed nothing.
 
-Malformed certificates are flagged, not repaired.
+## Three way comparison
 
-## Questions
+Given a common base and two edited versions, `--merge-base` shows which side changed each key and highlights keys both sides changed differently. It does not write a merged file.
 
-**How big can inputs be?**
-Inputs are processed certificate by certificate, so size is bounded by disk, not memory.
+## Installing
 
-**Is the ordering deterministic?**
-Findings are ordered by position, then by rule name.
+It is pure Python and uses the standard TOML reader on recent interpreters, falling back to the small `tomli` package on older ones.
 
+## Secrets in output
 
-## Helping out
+Keys containing words such as password or token have their values masked in the report, with a note that they changed. `--reveal` disables masking for local use.
 
-If it mis-reports something, attach the input; that is all I need.
+## Lock files
 
-## Notes on TLS certificates
+Generated lock files are large and reordered freely by their tools. For the common layout of a `package` array, the name and version pair is used as the identifier automatically, so the report reads as a list of upgrades, additions and removals.
 
-PEM bundles can hold certificates in any order, but servers expect leaf first. Intermediate certificates must be sent by the server; clients rarely fetch them. Clock skew on a client makes a fresh certificate look not-yet-valid. Public certificate lifetimes are capped and keep getting shorter. Wildcards cover exactly one label, not sub-subdomains. The subject CN is ignored by modern clients when a SAN extension is present.
+## Errors
 
-## Sample output
+A parse failure reports the file, line and column along with the parser's message. Duplicate keys are errors under the specification, and both locations are shown.
 
-```
-qimeg [pass] certificate #1: PEM bundles can hold certificates in any order, but servers 
-qimeg [note] certificate #2: intermediate certificates must be sent by the server; client
-qimeg [note] certificate #3: clock skew on a client makes a fresh certificate look not-ye
-qimeg [pass] certificate #4: public certificate lifetimes are capped and keep getting sho
-qimeg [pass] certificate #5: wildcards cover exactly one label, not sub-subdomains
-qimeg [repair] certificate #6: the subject CN is ignored by modern clients when a SAN exten
-qimeg [pass] certificate #7: PEM bundles can hold certificates in any order, but servers 
-qimeg [note] certificate #8: intermediate certificates must be sent by the server; client
-```
+## Output order
 
-## Tests
-
-Each rule has a fixture under tests/ and an expected report; the runner diffs them exactly. A fixed bug gets a new fixture.
-
-## Choices made
-
-Output is ordered and reproducible. Strict by default, with flags to loosen. Flags only, no config file.
-
-## History
-
-- v0.1.0: initial tagged release.
+Changes are listed by key path, so two runs on the same pair of files print identical reports.
